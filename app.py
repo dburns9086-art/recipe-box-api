@@ -8,6 +8,7 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 import sqlite3
 
 from flask import Flask, g, jsonify, request
+from werkzeug.security import generate_password_hash
 
 DATABASE = "recipes.db"
 
@@ -39,9 +40,24 @@ def recipe_to_dict(row):
     }
 
 
+def user_to_dict(row):
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "email": row["email"],
+        # Do NOT include password_hash
+    }
+
+
 @app.get("/")
 def hello():
-    return jsonify({"message": "Recipe Box API", "recipes": "/recipes"})
+    return jsonify(
+        {
+            "message": "Recipe Box API",
+            "recipes": "/recipes",
+            "register": "/register",
+        }
+    )
 
 
 @app.get("/recipes")
@@ -126,6 +142,44 @@ def delete_recipe(recipe_id):
     if cur.rowcount == 0:
         return jsonify({"error": "recipe not found"}), 404
     return "", 204
+
+
+@app.post("/register")
+def register():
+    data = request.get_json(silent=True)
+    if not data:
+        return jsonify({"error": "a JSON body is required"}), 400
+
+    username = (data.get("username") or "").strip()
+    email = (data.get("email") or "").strip()
+    password = data.get("password") or ""
+
+    if not username or not email or not password:
+        return jsonify({"error": "username, email, and password are required"}), 400
+
+    password_hash = generate_password_hash(password, method="pbkdf2:sha256")
+
+    db = get_db()
+    try:
+        cur = db.execute(
+            "INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)",
+            (username, email, password_hash),
+        )
+        db.commit()
+    except sqlite3.IntegrityError:
+        return (
+            jsonify(
+                {
+                    "error": "an account with that username or email already exists"
+                }
+            ),
+            409,
+        )
+
+    row = db.execute(
+        "SELECT id, username, email FROM users WHERE id = ?", (cur.lastrowid,)
+    ).fetchone()
+    return jsonify(user_to_dict(row)), 201
 
 
 if __name__ == "__main__":
